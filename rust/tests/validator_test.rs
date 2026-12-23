@@ -30,7 +30,7 @@ fn spec_example(version: &str, name: &str) -> PathBuf {
 /// `_fail.wdl` files all parse successfully (their failure is semantic, not
 /// syntactic) and must be rejected by the base `WdlValidator`.
 ///
-/// Unlike Java (which has no exceptions here), 3 of these are skipped: they
+/// Unlike Java (which has no exceptions here), 2 of these are skipped: they
 /// represent genuine base-vs-static validator tiering gaps in this codebase,
 /// not test bugs — see the identical, more thoroughly documented exception
 /// set (`BASE_VALIDATOR_KNOWN_GAP`) in `spec_validation_test.rs`.
@@ -46,7 +46,7 @@ fn rejects_known_parse_ok_fail_examples_v1_3() {
         "test_as_map_fail.wdl",
         "test_map_fail.wdl",
         "test_zip_fail.wdl",
-        // "write_json_fail.wdl" — not modeled at all, see spec_validation_test.rs
+        "write_json_fail.wdl",
     ];
 
     let mut failures: Vec<String> = Vec::new();

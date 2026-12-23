@@ -75,17 +75,11 @@ const P1_INFERENCE_GAP: &[&str] = &[
 ///   static-analysis tier, not the base tier (same base-vs-static tiering
 ///   noted in `type_assignability_matrix_test.rs` and
 ///   `import_validation_test.rs`).
-/// - `write_json_fail.wdl`: `write_json` on a `Map[Int, ...]` value (JSON
-///   requires string keys) — not modeled at all; would require function-return
-///   serializability checking not currently implemented.
 /// - `illegal_access_fail.wdl` (v1_2/v1_3 only): unknown struct
 ///   field/call-output access via an imported type — also a static-tier-only
 ///   check in this codebase (see `import_validation_test.rs`).
-const BASE_VALIDATOR_KNOWN_GAP: &[&str] = &[
-    "non_empty_optional_fail.wdl",
-    "write_json_fail.wdl",
-    "illegal_access_fail.wdl",
-];
+const BASE_VALIDATOR_KNOWN_GAP: &[&str] =
+    &["non_empty_optional_fail.wdl", "illegal_access_fail.wdl"];
 
 /// Spec examples that legitimately fail to *parse* because they use reserved
 /// keywords as identifiers (`String in`, `version` as a metadata key,

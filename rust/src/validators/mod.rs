@@ -773,15 +773,71 @@ impl ValidatorRunner {
         })
     }
 
+    /// Whether `expr` contains a map literal or a constant-folded map value
+    /// with a non-`String` key, searching through nested array, map, pair,
+    /// object, and struct literals and following variables to their folded
+    /// values. Mirrors Java `WdlExpressionValidator.containsNonStringMapKey`.
+    ///
+    /// One deliberate difference: Java constant-evaluates map-literal keys and
+    /// treats any key it cannot fold as non-`String`, so it rejects
+    /// `{some_string_var: 1}` and `{"a" + "b": 1}`. Keys are typed via
+    /// `infer_type` here instead, so a key is only reported when it is known
+    /// not to be a `String`.
     fn contains_non_string_map_key(&self, expr: &WdlExpression) -> bool {
-        if let WdlExpression::MapLit(m) = expr {
-            return m.entries.iter().any(|e| match self.infer_type(&e.key) {
-                Some(WdlType::Primitive(p)) => p.primitive_kind != WdlPrimitiveKind::String,
-                Some(_) => true,
-                None => false,
-            });
+        match expr {
+            WdlExpression::MapLit(m) => m.entries.iter().any(|e| {
+                let non_string_key = match self.infer_type(&e.key) {
+                    Some(WdlType::Primitive(p)) => p.primitive_kind != WdlPrimitiveKind::String,
+                    Some(_) => true,
+                    None => false,
+                };
+                non_string_key
+                    || e.value
+                        .as_ref()
+                        .is_some_and(|v| self.contains_non_string_map_key(v))
+            }),
+            WdlExpression::ArrayLit(a) => a
+                .entries
+                .iter()
+                .any(|e| self.contains_non_string_map_key(e)),
+            WdlExpression::PairLit(p) => {
+                self.contains_non_string_map_key(&p.left)
+                    || self.contains_non_string_map_key(&p.right)
+            }
+            WdlExpression::ObjLit(o) => o.entries.iter().any(|e| {
+                e.value
+                    .as_ref()
+                    .is_some_and(|v| self.contains_non_string_map_key(v))
+            }),
+            WdlExpression::StructLit(s) => s.entries.iter().any(|e| {
+                e.value
+                    .as_ref()
+                    .is_some_and(|v| self.contains_non_string_map_key(v))
+            }),
+            WdlExpression::Variable(name) => self
+                .scope_values
+                .get(name)
+                .is_some_and(Self::value_contains_non_string_map_key),
+            _ => false,
         }
-        false
+    }
+
+    /// Value-level counterpart of `contains_non_string_map_key`, mirroring
+    /// Java `containsNonStringMapKeyInValue`. `Unknown` keys are skipped
+    /// rather than reported.
+    fn value_contains_non_string_map_key(value: &EvalValue) -> bool {
+        match value {
+            EvalValue::Map(entries) => entries.iter().any(|(k, v)| {
+                !matches!(k, EvalValue::Str(_) | EvalValue::Unknown)
+                    || Self::value_contains_non_string_map_key(v)
+            }),
+            EvalValue::List(items) => items.iter().any(Self::value_contains_non_string_map_key),
+            EvalValue::Pair(l, r) => {
+                Self::value_contains_non_string_map_key(l)
+                    || Self::value_contains_non_string_map_key(r)
+            }
+            _ => false,
+        }
     }
 
     // ─── type predicates ───────────────────────────────────────────────────────
