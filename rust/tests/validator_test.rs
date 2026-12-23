@@ -30,16 +30,16 @@ fn spec_example(version: &str, name: &str) -> PathBuf {
 /// `_fail.wdl` files all parse successfully (their failure is semantic, not
 /// syntactic) and must be rejected by the base `WdlValidator`.
 ///
-/// Unlike Java (which has no exceptions here), 2 of these are skipped: they
-/// represent genuine base-vs-static validator tiering gaps in this codebase,
-/// not test bugs — see the identical, more thoroughly documented exception
-/// set (`BASE_VALIDATOR_KNOWN_GAP`) in `spec_validation_test.rs`.
+/// Unlike Java (which has no exceptions here), 1 of these is skipped: the base
+/// validator does not reject member access on an unresolved call, which Java's
+/// base validator does — see `BASE_VALIDATOR_KNOWN_GAP` in
+/// `spec_validation_test.rs`.
 #[test]
 fn rejects_known_parse_ok_fail_examples_v1_3() {
     let parse_ok_fails = [
         "empty_array_fail.wdl",
-        // "illegal_access_fail.wdl" — static-tier-only check, see spec_validation_test.rs
-        // "non_empty_optional_fail.wdl" — static-tier-only check, see spec_validation_test.rs
+        // "illegal_access_fail.wdl" — unresolved call target, see spec_validation_test.rs
+        "non_empty_optional_fail.wdl",
         "private_declaration_fail.wdl",
         "select_first_empty_fail.wdl",
         "select_first_only_none_fail.wdl",

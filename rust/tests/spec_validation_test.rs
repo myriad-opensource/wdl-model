@@ -65,21 +65,20 @@ const P1_INFERENCE_GAP: &[&str] = &[
     "test_values.wdl",
 ];
 
-/// `_fail.wdl` files that the base `WdlValidator` does not currently reject.
-/// Unlike Java's equivalent test (which has zero exceptions here, since Java's
-/// base validator performs deeper semantic checks), these represent genuine
-/// checks this codebase's base validator does not implement:
+/// `_fail.wdl` files that the base `WdlValidator` does not currently reject,
+/// although Java's base validator does (Java's equivalent test has zero
+/// exceptions here):
 ///
-/// - `non_empty_optional_fail.wdl`: assigning an empty array literal to an
-///   `Array[T]+` (non-empty) type — this check exists, but only runs in the
-///   static-analysis tier, not the base tier (same base-vs-static tiering
-///   noted in `type_assignability_matrix_test.rs` and
-///   `import_validation_test.rs`).
-/// - `illegal_access_fail.wdl` (v1_2/v1_3 only): unknown struct
-///   field/call-output access via an imported type — also a static-tier-only
-///   check in this codebase (see `import_validation_test.rs`).
-const BASE_VALIDATOR_KNOWN_GAP: &[&str] =
-    &["non_empty_optional_fail.wdl", "illegal_access_fail.wdl"];
+/// - `illegal_access_fail.wdl` (v1_2/v1_3 only): its `import
+///   "member_access.wdl"` has no alias, so the imported task is only reachable
+///   as `member_access.foo` and the bare `call foo` does not resolve
+///   (`MyStruct` does not exist in either file). Java records an unresolved
+///   call with an empty output set (`WdlValidator.java:870`), so it rejects
+///   `foo.baz` with "'baz' is not an output field of call 'foo'". Rust's
+///   `process_workflow_call` records nothing for an unresolved call, so the
+///   member-access check is skipped. The static tier does reject the file, but
+///   for the unknown names (`MyStruct`, `foo`), not the member accesses.
+const BASE_VALIDATOR_KNOWN_GAP: &[&str] = &["illegal_access_fail.wdl"];
 
 /// Spec examples that legitimately fail to *parse* because they use reserved
 /// keywords as identifiers (`String in`, `version` as a metadata key,
