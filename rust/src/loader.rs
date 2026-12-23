@@ -1,8 +1,9 @@
 //! WDL document loader — parses WDL source into a [`crate::document::WdlDocument`].
 //!
 //! # Entry points
-//! - [`load_from_str`] — parse from an in-memory string
-//! - [`load_from_path`] — read a UTF-8 file then parse
+//! - [`load_from_str`] — parse from an in-memory string, without resolving imports
+//! - [`load_from_path`] — read a UTF-8 file, parse it, and resolve its imports
+//!   with the default resolver
 //! - [`load_from_path_with_resolver`] — parse + recursively resolve all imports
 
 #![allow(non_snake_case)] // ANTLR visitor methods use camelCase
@@ -61,10 +62,20 @@ pub fn load_from_str(source: &str) -> Result<WdlDocument, WdlError> {
     parse_document(source)
 }
 
-/// Read a UTF-8 file and parse it into a [`WdlDocument`]. No import resolution.
+/// Read a UTF-8 file, parse it, and recursively resolve its imports with the
+/// default resolver: [`crate::resolvers::HttpResolver`] when the
+/// `http-resolver` feature is enabled, otherwise
+/// [`crate::resolvers::FilesystemResolver`], which rejects `http`/`https`
+/// imports. Mirrors Java `WdlV1Loader.load(File)`.
+///
+/// To parse a file without resolving its imports, read it and call
+/// [`load_from_str`].
 pub fn load_from_path(path: &std::path::Path) -> Result<WdlDocument, WdlError> {
-    let source = std::fs::read_to_string(path)?;
-    parse_document(&source)
+    #[cfg(feature = "http-resolver")]
+    let resolver = crate::resolvers::HttpResolver::new();
+    #[cfg(not(feature = "http-resolver"))]
+    let resolver = crate::resolvers::FilesystemResolver;
+    load_from_path_with_resolver(path, &resolver)
 }
 
 /// Read a UTF-8 file, parse it, and recursively resolve all imports using `resolver`.
@@ -79,7 +90,8 @@ pub fn load_from_path_with_resolver(
     path: &std::path::Path,
     resolver: &dyn crate::resolvers::ImportResolver,
 ) -> Result<WdlDocument, WdlError> {
-    let url = url::Url::from_file_path(path).map_err(|_| {
+    let path = std::path::absolute(path)?;
+    let url = url::Url::from_file_path(&path).map_err(|_| {
         WdlError::import(
             "cannot create file URL from path",
             path.display().to_string(),

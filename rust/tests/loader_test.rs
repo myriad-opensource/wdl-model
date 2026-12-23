@@ -182,6 +182,50 @@ fn load_from_path_spec_example() {
     assert_eq!(tasks[0].name, "all_return_codes");
 }
 
+/// Mirrors Java `WdlV1Loader.load(File)`, which always resolves imports.
+#[test]
+fn load_from_path_resolves_imports() {
+    let path = fixture("wdl-grammar/spec_examples/v1_3/call_imported.wdl");
+    let doc = load_from_path(&path).expect("should load spec example");
+    assert_eq!(
+        doc.imported_documents.len(),
+        1,
+        "expected 1 resolved import"
+    );
+    assert!(
+        doc.imported_documents
+            .keys()
+            .any(|k| k.ends_with("/input_ref_call.wdl")),
+        "keys: {:?}",
+        doc.imported_documents.keys().collect::<Vec<_>>()
+    );
+}
+
+/// Integration tests run with the package root as the working directory.
+#[test]
+fn load_from_path_accepts_relative_path() {
+    let doc = load_from_path(Path::new(
+        "../wdl-grammar/spec_examples/v1_3/call_imported.wdl",
+    ))
+    .expect("should load via relative path");
+    assert_eq!(doc.imported_documents.len(), 1);
+}
+
+#[test]
+fn load_from_path_errors_on_unreadable_import() {
+    let dir = std::env::temp_dir().join(format!("wdl_loader_test_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let root = dir.join("root.wdl");
+    std::fs::write(
+        &root,
+        "version 1.3\n\nimport \"missing.wdl\" as m\n\nworkflow w {\n}\n",
+    )
+    .unwrap();
+    let result = load_from_path(&root);
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(result.is_err(), "expected an error for a missing import");
+}
+
 // ---------------------------------------------------------------------------
 // Import parsing
 // ---------------------------------------------------------------------------

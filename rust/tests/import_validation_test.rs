@@ -103,8 +103,8 @@ fn validates_positive_import_spec_example(#[case] version: &str, #[case] filenam
 /// this implementation (a syntax error counts as "rejected", matching Java's
 /// combined load+validate semantics); `illegal_access_fail.wdl` parses
 /// successfully and is caught here by the static-analysis tier's unknown-type
-/// and unknown-call-target checks (`MyStruct`, `foo`). The base tier does not
-/// reject it — see `BASE_VALIDATOR_KNOWN_GAP` in `spec_validation_test.rs`.
+/// and unknown-call-target checks (`MyStruct`, `foo`). The base tier rejects it
+/// too, for member access on the unresolved call `foo`.
 #[rstest]
 #[case("v1_1", "call_subworkflow_fail.wdl")]
 #[case("v1_1", "incomplete_struct_fail.wdl")]

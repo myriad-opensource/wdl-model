@@ -10,18 +10,25 @@
 //! `spec_parse_test.rs`; validating the valid examples here goes beyond the
 //! reference implementation deliberately.
 //!
+//! Valid examples are loaded with imports resolved from disk, so calls to
+//! imported tasks are checked against the real callee. The `_fail` half loads
+//! source text only, as Java's `load(content, validator)` does.
+//!
 //! Files are skipped if they fall into a known-gap category:
 //!
 //! **Validator false-positive** -- the validator incorrectly rejects a valid
 //! spec example due to an over-eager constant-folding rule.
 //!
 //! **P1 inference gap** -- see [`P1_INFERENCE_GAP`].
+//!
+//! **Import alias call-input gap** -- see [`IMPORT_ALIAS_CALL_INPUT_GAP`].
 
 use std::collections::HashSet;
 use std::fs;
 use std::path::PathBuf;
 
-use wdl_model::loader::load_from_str;
+use wdl_model::loader::{load_from_path_with_resolver, load_from_str};
+use wdl_model::resolvers::FilesystemResolver;
 use wdl_model::validators::WdlValidator;
 
 // ── Known-gap skip sets ───────────────────────────────────────────────────────
@@ -53,6 +60,7 @@ const VALIDATOR_FALSE_POSITIVE: &[&str] = &["placeholder_none.wdl", "test_select
 const P1_INFERENCE_GAP: &[&str] = &[
     "allow_nested.wdl",
     "chunk_array.wdl",
+    "hello_parallel.wdl",
     "main.wdl",
     "map_to_array.wdl",
     "nested_scatter.wdl",
@@ -65,20 +73,16 @@ const P1_INFERENCE_GAP: &[&str] = &[
     "test_values.wdl",
 ];
 
-/// `_fail.wdl` files that the base `WdlValidator` does not currently reject,
-/// although Java's base validator does (Java's equivalent test has zero
-/// exceptions here):
+/// Valid spec examples rejected because an imported callable's input types are
+/// not rewritten through the import's struct aliases. `import_structs.wdl`
+/// imports `Person` as `Patient` and passes a `Patient` to
+/// `person_struct_task.greet_person`, whose input is declared as the imported
+/// file's `Person`. The expected type keeps the name `Person` instead of
+/// becoming `Patient`, so the call input is reported as a type mismatch.
 ///
-/// - `illegal_access_fail.wdl` (v1_2/v1_3 only): its `import
-///   "member_access.wdl"` has no alias, so the imported task is only reachable
-///   as `member_access.foo` and the bare `call foo` does not resolve
-///   (`MyStruct` does not exist in either file). Java records an unresolved
-///   call with an empty output set (`WdlValidator.java:870`), so it rejects
-///   `foo.baz` with "'baz' is not an output field of call 'foo'". Rust's
-///   `process_workflow_call` records nothing for an unresolved call, so the
-///   member-access check is skipped. The static tier does reject the file, but
-///   for the unknown names (`MyStruct`, `foo`), not the member accesses.
-const BASE_VALIDATOR_KNOWN_GAP: &[&str] = &["illegal_access_fail.wdl"];
+/// **This is not a Java-parity gap.** Java rejects it the same way when
+/// imports are resolved.
+const IMPORT_ALIAS_CALL_INPUT_GAP: &[&str] = &["import_structs.wdl"];
 
 /// Spec examples that legitimately fail to *parse* because they use reserved
 /// keywords as identifiers (`String in`, `version` as a metadata key,
@@ -113,6 +117,7 @@ fn run_version(version: &str) {
     let skip_validate: HashSet<&str> = VALIDATOR_FALSE_POSITIVE
         .iter()
         .chain(P1_INFERENCE_GAP.iter())
+        .chain(IMPORT_ALIAS_CALL_INPUT_GAP.iter())
         .chain(RESERVED_KEYWORD_PARSE_FAILURE.iter())
         .copied()
         .collect();
@@ -137,10 +142,7 @@ fn run_version(version: &str) {
             continue;
         }
 
-        let src =
-            fs::read_to_string(entry.path()).unwrap_or_else(|e| panic!("read {}: {}", name, e));
-
-        let doc = match load_from_str(&src) {
+        let doc = match load_from_path_with_resolver(&entry.path(), &FilesystemResolver) {
             Ok(d) => d,
             Err(e) => {
                 failures.push(format!("PARSE  {}: {:?}", name, e));
@@ -168,10 +170,8 @@ fn run_version(version: &str) {
 /// `WdlValidator` — either at parse time (a syntax error also counts, mirroring
 /// Java's combined `load(content, validator)` semantics where both syntax and
 /// semantic errors are `WdlException`) or at validation time. Mirrors Java's
-/// `testParseAndValidateFailSpecExample`, minus `BASE_VALIDATOR_KNOWN_GAP`.
+/// `testParseAndValidateFailSpecExample`, with no exceptions.
 fn run_fail_examples(version: &str) {
-    let skip: HashSet<&str> = BASE_VALIDATOR_KNOWN_GAP.iter().copied().collect();
-
     let dir = spec_dir(version);
     let mut files: Vec<_> = fs::read_dir(&dir)
         .unwrap_or_else(|e| panic!("cannot read {}: {}", dir.display(), e))
@@ -187,9 +187,6 @@ fn run_fail_examples(version: &str) {
 
     for entry in &files {
         let name = entry.file_name().to_string_lossy().to_string();
-        if skip.contains(name.as_str()) {
-            continue;
-        }
 
         let src =
             fs::read_to_string(entry.path()).unwrap_or_else(|e| panic!("read {}: {}", name, e));

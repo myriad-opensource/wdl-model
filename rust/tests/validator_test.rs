@@ -28,17 +28,13 @@ fn spec_example(version: &str, name: &str) -> PathBuf {
 
 /// Mirrors Java `rejectsKnownParseOkFailExamplesV13`: these v1_3 spec-example
 /// `_fail.wdl` files all parse successfully (their failure is semantic, not
-/// syntactic) and must be rejected by the base `WdlValidator`.
-///
-/// Unlike Java (which has no exceptions here), 1 of these is skipped: the base
-/// validator does not reject member access on an unresolved call, which Java's
-/// base validator does — see `BASE_VALIDATOR_KNOWN_GAP` in
-/// `spec_validation_test.rs`.
+/// syntactic) and must be rejected by the base `WdlValidator`. Same list as
+/// Java, with no exceptions.
 #[test]
 fn rejects_known_parse_ok_fail_examples_v1_3() {
     let parse_ok_fails = [
         "empty_array_fail.wdl",
-        // "illegal_access_fail.wdl" — unresolved call target, see spec_validation_test.rs
+        "illegal_access_fail.wdl",
         "non_empty_optional_fail.wdl",
         "private_declaration_fail.wdl",
         "select_first_empty_fail.wdl",
@@ -262,4 +258,33 @@ fn test_loader_valid_document() {
 
     let mut lint = WdlLintingValidator::new();
     assert!(lint.validate(&doc).is_ok(), "lint: {:?}", lint.errors());
+}
+
+// ─── unresolved call targets ─────────────────────────────────────────────────
+
+/// Mirrors Java `WdlValidator.processWorkflowCall`, which records a call whose
+/// target cannot be resolved with an empty output set, so any member access on
+/// it is an error.
+#[test]
+fn rejects_member_access_on_unresolved_call() {
+    let src = "version 1.3\n\nworkflow w {\n  call missing\n\n  output {\n    String s = missing.out\n  }\n}\n";
+    let doc = load_from_str(src).unwrap();
+    let mut base = WdlValidator::new();
+    assert!(base.validate(&doc).is_err(), "expected base to reject");
+    assert!(
+        base.errors()
+            .iter()
+            .any(|e| e.message == "Unknown member 'out' on call output 'missing'"),
+        "errors: {:?}",
+        base.errors()
+    );
+}
+
+#[test]
+fn accepts_declared_output_access_on_resolved_call() {
+    let src = "version 1.3\n\ntask t {\n  command <<< >>>\n  output {\n    String out = \"x\"\n  }\n}\n\n\
+               workflow w {\n  call t\n\n  output {\n    String s = t.out\n  }\n}\n";
+    let doc = load_from_str(src).unwrap();
+    let mut base = WdlValidator::new();
+    assert!(base.validate(&doc).is_ok(), "base: {:?}", base.errors());
 }

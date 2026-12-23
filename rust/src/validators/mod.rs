@@ -2212,7 +2212,8 @@ impl ValidatorRunner {
 
         // ── Pass 1: structural checks (no resolved document needed) ───────────
         // These checks run on every import regardless of whether it was resolved,
-        // so they fire even when load_from_path (no resolver) is used.
+        // so they fire even when the document was loaded without a resolver
+        // (`load_from_str`).
         let mut namespaces: HashSet<String> = HashSet::new();
         for imp in &imports {
             match imp {
@@ -2575,17 +2576,16 @@ impl ValidatorRunner {
                     );
                 }
             }
-
-            // Register call outputs
-            let outputs = c.outputs.clone();
-            let output_types = c.output_types.clone();
-            self.call_outputs.insert(call_name.clone(), outputs);
-            self.call_output_types
-                .insert(call_name.clone(), output_types);
-        } else {
-            // No contract (unresolved import or unknown callable) — do not
-            // insert into call_outputs so member access checks are skipped.
         }
+
+        // An unresolved call gets an empty output set, so any member access on
+        // it is rejected (matches Java `WdlValidator.java:870-871`).
+        let (outputs, output_types) = contract
+            .map(|c| (c.outputs, c.output_types))
+            .unwrap_or_default();
+        self.call_outputs.insert(call_name.clone(), outputs);
+        self.call_output_types
+            .insert(call_name.clone(), output_types);
 
         // Add call name to scope_types as a TypeRef placeholder (for member access)
         self.scope_types.insert(
