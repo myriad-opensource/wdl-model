@@ -63,10 +63,9 @@ pub fn load_from_str(source: &str) -> Result<WdlDocument, WdlError> {
 }
 
 /// Read a UTF-8 file, parse it, and recursively resolve its imports with the
-/// default resolver: [`crate::resolvers::HttpResolver`] when the
-/// `http-resolver` feature is enabled, otherwise
-/// [`crate::resolvers::FilesystemResolver`], which rejects `http`/`https`
-/// imports. Mirrors Java `WdlV1Loader.load(File)`.
+/// default resolver: `HttpResolver` when the `http-resolver` feature is
+/// enabled, otherwise [`crate::resolvers::FilesystemResolver`], which rejects
+/// `http`/`https` imports. Mirrors Java `WdlV1Loader.load(File)`.
 ///
 /// To parse a file without resolving its imports, read it and call
 /// [`load_from_str`].
