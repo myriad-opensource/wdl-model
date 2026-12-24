@@ -70,6 +70,7 @@ impl<'a> WdlWorkflowDag<'a> {
         let aliases: HashSet<&str> = collector.calls.iter().map(|c| c.alias.as_str()).collect();
         let mut resolver = Resolver {
             aliases: &aliases,
+            declaration_sites: &collector.declaration_sites,
             declarations: &collector.declarations,
             memo: HashMap::new(),
             in_progress: HashSet::new(),
@@ -169,12 +170,52 @@ impl<'a> WdlWorkflowDag<'a> {
 #[derive(Debug, Clone)]
 enum Frame<'a> {
     Scatter {
+        id: usize,
         variable: &'a str,
         collection: &'a WdlExpression,
     },
     /// Conditions evaluated before entering a branch: the `if` condition plus,
     /// for an `else if` or `else` branch, every condition before it.
-    Branch(Vec<&'a WdlExpression>),
+    Branch {
+        id: usize,
+        conditional_id: usize,
+        conditions: Vec<&'a WdlExpression>,
+    },
+}
+
+impl Frame<'_> {
+    fn id(&self) -> usize {
+        match self {
+            Frame::Scatter { id, .. } | Frame::Branch { id, .. } => *id,
+        }
+    }
+}
+
+fn scope_is_prefix(prefix: &[Frame<'_>], scope: &[Frame<'_>]) -> bool {
+    prefix.len() <= scope.len() && prefix.iter().zip(scope).all(|(a, b)| a.id() == b.id())
+}
+
+/// Whether two scopes diverge into different branches of the same conditional.
+fn scopes_mutually_exclusive(a: &[Frame<'_>], b: &[Frame<'_>]) -> bool {
+    for (fa, fb) in a.iter().zip(b) {
+        if fa.id() == fb.id() {
+            continue;
+        }
+        return matches!(
+            (fa, fb),
+            (
+                Frame::Branch {
+                    conditional_id: ca,
+                    ..
+                },
+                Frame::Branch {
+                    conditional_id: cb,
+                    ..
+                }
+            ) if ca == cb
+        );
+    }
+    false
 }
 
 struct CallSite<'a> {
@@ -191,10 +232,17 @@ struct DeclarationSite<'a> {
 #[derive(Default)]
 struct Collector<'a> {
     calls: Vec<CallSite<'a>>,
-    declarations: HashMap<&'a str, DeclarationSite<'a>>,
+    declaration_sites: Vec<DeclarationSite<'a>>,
+    declarations: HashMap<&'a str, Vec<usize>>,
+    next_id: usize,
 }
 
 impl<'a> Collector<'a> {
+    fn fresh_id(&mut self) -> usize {
+        let id = self.next_id;
+        self.next_id += 1;
+        id
+    }
     fn workflow_elements(&mut self, elements: &'a [WdlWorkflowElement], scope: &[Frame<'a>]) {
         for element in elements {
             match element {
@@ -285,12 +333,12 @@ impl<'a> Collector<'a> {
         expression: Option<&'a WdlExpression>,
         scope: &[Frame<'a>],
     ) {
-        self.declarations
-            .entry(name)
-            .or_insert_with(|| DeclarationSite {
-                expression,
-                scope: scope.to_vec(),
-            });
+        let site_id = self.declaration_sites.len();
+        self.declaration_sites.push(DeclarationSite {
+            expression,
+            scope: scope.to_vec(),
+        });
+        self.declarations.entry(name).or_default().push(site_id);
     }
 
     fn scatter(
@@ -302,6 +350,7 @@ impl<'a> Collector<'a> {
     ) {
         let mut inner = scope.to_vec();
         inner.push(Frame::Scatter {
+            id: self.fresh_id(),
             variable,
             collection,
         });
@@ -316,23 +365,29 @@ impl<'a> Collector<'a> {
         else_statements: &'a [WdlStatement],
         scope: &[Frame<'a>],
     ) {
+        let conditional_id = self.fresh_id();
         let mut conditions = vec![condition];
-        self.branch(&conditions, then_statements, scope);
+        self.branch(conditional_id, &conditions, then_statements, scope);
         for (else_if_condition, body) in else_ifs {
             conditions.push(else_if_condition);
-            self.branch(&conditions, body, scope);
+            self.branch(conditional_id, &conditions, body, scope);
         }
-        self.branch(&conditions, else_statements, scope);
+        self.branch(conditional_id, &conditions, else_statements, scope);
     }
 
     fn branch(
         &mut self,
+        conditional_id: usize,
         conditions: &[&'a WdlExpression],
         body: &'a [WdlStatement],
         scope: &[Frame<'a>],
     ) {
         let mut inner = scope.to_vec();
-        inner.push(Frame::Branch(conditions.to_vec()));
+        inner.push(Frame::Branch {
+            id: self.fresh_id(),
+            conditional_id,
+            conditions: conditions.to_vec(),
+        });
         self.statements(body, &inner);
     }
 }
@@ -341,9 +396,10 @@ impl<'a> Collector<'a> {
 
 struct Resolver<'c, 'a> {
     aliases: &'c HashSet<&'c str>,
-    declarations: &'c HashMap<&'a str, DeclarationSite<'a>>,
-    memo: HashMap<&'a str, IndexSet<String>>,
-    in_progress: HashSet<&'a str>,
+    declaration_sites: &'c [DeclarationSite<'a>],
+    declarations: &'c HashMap<&'a str, Vec<usize>>,
+    memo: HashMap<usize, IndexSet<String>>,
+    in_progress: HashSet<usize>,
 }
 
 impl<'a> Resolver<'_, 'a> {
@@ -372,7 +428,7 @@ impl<'a> Resolver<'_, 'a> {
             let outer = &scope[..depth];
             match frame {
                 Frame::Scatter { collection, .. } => self.expression(collection, outer, out),
-                Frame::Branch(conditions) => {
+                Frame::Branch { conditions, .. } => {
                     for condition in conditions {
                         self.expression(condition, outer, out);
                     }
@@ -390,6 +446,7 @@ impl<'a> Resolver<'_, 'a> {
                 Frame::Scatter {
                     variable,
                     collection,
+                    ..
                 } if *variable == name => Some((depth, *collection)),
                 _ => None,
             });
@@ -397,30 +454,43 @@ impl<'a> Resolver<'_, 'a> {
             self.expression(collection, &scope[..depth], out);
         } else if self.aliases.contains(name) {
             out.insert(name.to_string());
-        } else if self.declarations.contains_key(name) {
-            let deps = self.declaration(name);
-            out.extend(deps);
+        } else if let Some(site_ids) = self.declarations.get(name) {
+            let enclosing_depth = site_ids
+                .iter()
+                .filter(|&&id| scope_is_prefix(&self.declaration_sites[id].scope, scope))
+                .map(|&id| self.declaration_sites[id].scope.len())
+                .max();
+            for &site_id in site_ids {
+                let site_scope = &self.declaration_sites[site_id].scope;
+                let visible = match enclosing_depth {
+                    Some(depth) => site_scope.len() == depth && scope_is_prefix(site_scope, scope),
+                    None => !scopes_mutually_exclusive(site_scope, scope),
+                };
+                if visible {
+                    let deps = self.declaration_site(site_id);
+                    out.extend(deps);
+                }
+            }
         }
     }
 
-    fn declaration(&mut self, name: &'a str) -> IndexSet<String> {
-        if let Some(deps) = self.memo.get(name) {
+    fn declaration_site(&mut self, site_id: usize) -> IndexSet<String> {
+        if let Some(deps) = self.memo.get(&site_id) {
             return deps.clone();
         }
         // A declaration that refers back to itself is invalid WDL; stop rather
         // than recurse forever.
-        if !self.in_progress.insert(name) {
+        if !self.in_progress.insert(site_id) {
             return IndexSet::new();
         }
-        let declarations = self.declarations;
-        let site = &declarations[name];
+        let site = &self.declaration_sites[site_id];
         let mut deps = IndexSet::new();
         if let Some(expression) = site.expression {
             self.expression(expression, &site.scope, &mut deps);
         }
         self.scope(&site.scope, &mut deps);
-        self.in_progress.remove(name);
-        self.memo.insert(name, deps.clone());
+        self.in_progress.remove(&site_id);
+        self.memo.insert(site_id, deps.clone());
         deps
     }
 

@@ -213,6 +213,43 @@ fn scatter_variable_shadows_outer_names() {
     assert_eq!(d.deps_of("b"), ["a"]);
 }
 
+/// WDL 1.3 allows mutually exclusive branches to declare the same name. A call
+/// after the conditional depends on every branch's declaration (plus the
+/// branch conditions).
+#[test]
+fn same_declaration_in_exclusive_branches_unions_deps_outside() {
+    let d = dag(
+        "  call t as cond\n  call t as a\n  call t as b\n  call t as c\n\
+         \x20 if (cond.flag) {\n    Int n = a.out\n  } else if (b.flag) {\n    Int n = b.out\n  } else {\n    Int n = c.out\n  }\n\
+         \x20 call t as after_if { x = n }",
+    );
+    assert_eq!(d.deps_of("after_if"), ["a", "cond", "b", "c"]);
+}
+
+/// Inside a branch, a reference to a name declared in multiple branches
+/// resolves only to that branch's declaration, not a sibling branch's.
+#[test]
+fn same_declaration_in_exclusive_branches_scopes_inside_each_branch() {
+    let d = dag(
+        "  call t as cond\n  call t as a\n  call t as b\n\
+         \x20 if (cond.flag) {\n    Int n = a.out\n    call t as c1 { x = n }\n  } else {\n    Int n = b.out\n    call t as c2 { x = n }\n  }",
+    );
+    assert_eq!(d.deps_of("c1"), ["a", "cond"]);
+    assert_eq!(d.deps_of("c2"), ["b", "cond"]);
+}
+
+/// A call in an outer `else` branch after a nested `if`/`else` that declares
+/// `n` depends on both inner branches' declarations, not on an `n` declared in
+/// the mutually exclusive outer `if` branch.
+#[test]
+fn same_declaration_in_nested_conditional_excludes_mutually_exclusive_outer_branch() {
+    let d = dag(
+        "  call t as cond1\n  call t as cond2\n  call t as a\n  call t as b\n  call t as c\n\
+         \x20 if (cond1.flag) {\n    Int n = a.out\n  } else {\n    if (cond2.flag) {\n      Int n = b.out\n    } else {\n      Int n = c.out\n    }\n    call t as d { x = n }\n  }",
+    );
+    assert_eq!(d.deps_of("d"), ["b", "cond1", "cond2", "c"]);
+}
+
 // ─── Enclosing scatters and conditionals (documented by Java, not implemented) ─
 
 #[test]
