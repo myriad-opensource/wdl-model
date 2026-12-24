@@ -1,0 +1,47 @@
+name: Rust
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  rust:
+    name: Rust
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      # build.rs generates the parser from the wdl-grammar submodule, and the
+      # spec examples the tests read are extracted from it.
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+      # build.rs runs the ANTLR tool, which needs a JRE.
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "11"
+      - name: Install toolchain from rust/rust-toolchain.toml
+        working-directory: rust
+        run: rustup toolchain install --no-self-update
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+      - run: make spec_examples
+      - run: make -C rust format-check
+      - run: make -C rust lint
+      - name: Lint with http-resolver
+        working-directory: rust
+        run: cargo clippy --all-targets --features http-resolver -- -D warnings
+      - run: make -C rust test
+      - name: Test with http-resolver
+        working-directory: rust
+        run: cargo test --features http-resolver
