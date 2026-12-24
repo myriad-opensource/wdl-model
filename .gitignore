@@ -2,3 +2,4 @@
 /spec_examples/
 .vscode/
 .DS_Store
+.context/
