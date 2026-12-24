@@ -384,6 +384,35 @@ fn cycle_through_declaration() {
     assert_eq!(d.cycles, [["a", "b"]]);
 }
 
+/// Invalid WDL with a cycle between declarations must not cache a partial
+/// dependency set for the inner declaration on the first traversal.
+#[test]
+fn mutual_declaration_cycle_gives_full_deps_to_every_member() {
+    let d = dag("  call t as a\n  call t as b\n\
+         \x20 Int p = q + a.out\n  Int q = p + b.out\n\
+         \x20 call t as c1 { x = p }\n  call t as c2 { x = q }");
+    assert_eq!(d.deps_of("c1"), ["b", "a"]);
+    assert_eq!(d.deps_of("c2"), ["b", "a"]);
+}
+
+/// Figure-8 declaration cycle (`p <-> q <-> r`): resolving `p` first must not
+/// memoize partial sets for `q` or `r`.
+#[test]
+fn figure_eight_declaration_cycle_gives_full_deps_to_every_member() {
+    let d = dag("  call t as a\n  call t as b\n\
+         \x20 Int p = q + a.out\n  Int q = p + r\n  Int r = q + b.out\n\
+         \x20 call t as c1 { x = p }\n  call t as c2 { x = r }\n  call t as c3 { x = q }");
+    assert_eq!(d.deps_of("c1"), ["b", "a"]);
+    assert_eq!(d.deps_of("c2"), ["b", "a"]);
+    assert_eq!(d.deps_of("c3"), ["b", "a"]);
+}
+
+#[test]
+fn self_referential_declaration_terminates() {
+    let d = dag("  call t as a\n  Int p = p + a.out\n  call t as c { x = p }");
+    assert_eq!(d.deps_of("c"), ["a"]);
+}
+
 #[test]
 fn calls_downstream_of_a_cycle_are_omitted_but_not_reported() {
     let d = dag(

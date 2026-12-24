@@ -73,7 +73,8 @@ impl<'a> WdlWorkflowDag<'a> {
             declaration_sites: &collector.declaration_sites,
             declarations: &collector.declarations,
             memo: HashMap::new(),
-            in_progress: HashSet::new(),
+            in_progress: Vec::new(),
+            cycle_depth: None,
         };
         let node_deps: Vec<IndexSet<String>> = collector
             .calls
@@ -399,7 +400,11 @@ struct Resolver<'c, 'a> {
     declaration_sites: &'c [DeclarationSite<'a>],
     declarations: &'c HashMap<&'a str, Vec<usize>>,
     memo: HashMap<usize, IndexSet<String>>,
-    in_progress: HashSet<usize>,
+    in_progress: Vec<usize>,
+    /// Shallowest `in_progress` index hit by a back-edge within the active
+    /// `declaration_site` call; frames deeper than this hold partial results
+    /// and must not be memoized.
+    cycle_depth: Option<usize>,
 }
 
 impl<'a> Resolver<'_, 'a> {
@@ -479,18 +484,36 @@ impl<'a> Resolver<'_, 'a> {
             return deps.clone();
         }
         // A declaration that refers back to itself is invalid WDL; stop rather
-        // than recurse forever.
-        if !self.in_progress.insert(site_id) {
+        // than recurse forever, and record the cycle target so intermediate
+        // frames do not cache incomplete results.
+        if let Some(pos) = self.in_progress.iter().position(|&id| id == site_id) {
+            self.cycle_depth = Some(self.cycle_depth.map_or(pos, |d| d.min(pos)));
             return IndexSet::new();
         }
+        let my_depth = self.in_progress.len();
+        let saved_cycle_depth = self.cycle_depth.take();
+        self.in_progress.push(site_id);
+
         let site = &self.declaration_sites[site_id];
         let mut deps = IndexSet::new();
         if let Some(expression) = site.expression {
             self.expression(expression, &site.scope, &mut deps);
         }
         self.scope(&site.scope, &mut deps);
-        self.in_progress.remove(&site_id);
-        self.memo.insert(site_id, deps.clone());
+
+        self.in_progress.pop();
+        let child_cycle_depth = self.cycle_depth.take();
+        let incomplete = child_cycle_depth.is_some_and(|d| d < my_depth);
+        self.cycle_depth = match (
+            saved_cycle_depth,
+            child_cycle_depth.filter(|&d| d < my_depth),
+        ) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
+        if !incomplete {
+            self.memo.insert(site_id, deps.clone());
+        }
         deps
     }
 
